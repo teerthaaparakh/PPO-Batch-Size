@@ -1,9 +1,3 @@
-#python ppo.py --gym-id "FrozenLake-v1" --num-envs 4 --num-steps 32 --total-timesteps 200000 --save-policy-frequency 50 --gamma 0.99 --gae-lambda 0.95 --update-epochs 5 --num-minibatches 4 --track --wandb-project-name "ppo-frozenlake" --wandb-entity "teerthaaparakh"
-
-# python ppo.py --gym-id "FrozenLake-v1" --save-dir "frozen_lake" --num-envs 160 --num-steps 4 --num-env-divisor 5 --total-timesteps 200000 --save-policy-frequency 50 --batch-calc-frequency 50 --save-full-batch True --gamma 0.99 --gae-lambda 0.95 --update-epochs 5 --num-minibatches 2 --track --wandb-project-name "ppo-frozenlake" --wandb-entity "teerthaaparakh"
-python ppo.py --gym-id "FrozenLake-v1" --save-dir "frozen_lake" --num-envs 20 --num-steps 32 --num-env-divisor 5 --total-timesteps 200000 --save-policy-frequency 50 --batch-calc-frequency 50 --save-full-batch True --gamma 0.99 --gae-lambda 0.95 --update-epochs 5 --num-minibatches 2 --track --wandb-project-name "ppo-frozenlake" --wandb-entity "teerthaaparakh"
-
-#Final
 # python ppo_continuous.py --gym-id "Pendulum-v1" --save-dir "pendulum" --num-envs 20 --num-steps 256 --num-env-divisor 5 --total-timesteps 1000000 --save-policy-frequency 10 --batch-calc-frequency 10 --save-full-batch True --gamma 0.99 --gae-lambda 0.95 --update-epochs 5 --num-minibatches 4 --ent-coef 0.01 --track --wandb-project-name "ppo-pendulum" --wandb-entity "teerthaaparakh"
 
 python ppo_continuous.py --gym-id "Pendulum-v1" --save-dir "pendulum" --num-envs 80 --num-steps 64 --num-env-divisor 5 --total-timesteps 1000000 --save-policy-frequency 10 --batch-calc-frequency 10 --save-full-batch True --gamma 0.99 --gae-lambda 0.95 --update-epochs 5 --num-minibatches 4 --ent-coef 0.01 --track --wandb-project-name "ppo-pendulum" --wandb-entity "teerthaaparakh"

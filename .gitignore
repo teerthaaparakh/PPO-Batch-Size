@@ -210,3 +210,4 @@ runs/
 wandb/
 frozen_lake/
 pendulum/
+.vscode
