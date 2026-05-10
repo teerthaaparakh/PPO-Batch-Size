@@ -20,8 +20,8 @@ def get_config():
         help="if toggled, `torch.backends.cudnn.deterministic=False`")
     parser.add_argument("--cuda", type=lambda x: bool(strtobool(x)), default=True, nargs="?", const=True,
         help="if toggled, cuda will be enabled by default")
-    parser.add_argument("--track", type=lambda x: bool(strtobool(x)), default=False, nargs="?", const=True,
-        help="if toggled, this experiment will be tracked with Weights and Biases")
+    parser.add_argument("--wandb", type=lambda x: bool(strtobool(x)), default=False, nargs="?", const=True,
+        help="if toggled, this experiment will be tracked with wandb")
     parser.add_argument("--wandb-project-name", type=str, default="ppo-implementation-details",
         help="the wandb's project name")
     parser.add_argument("--wandb-entity", type=str, default=None,
@@ -31,7 +31,9 @@ def get_config():
 
     # Algorithm specific arguments
     parser.add_argument("--num-envs", type=int, default=1,
-        help="the number of parallel game environments")
+        help="number of environments used for PPO updates")
+    parser.add_argument("--num-analysis-envs", type=int, default=0,
+        help="additional environments used only for analysis data collection")
     parser.add_argument("--num-steps", type=int, default=2048,
         help="the number of steps to run in each environment per policy rollout")
     parser.add_argument("--anneal-lr", type=lambda x: bool(strtobool(x)), default=True, nargs="?", const=True,
@@ -73,8 +75,12 @@ def get_config():
         help="calculate batch data every N updates when --batch-calc-frequency is set")
     parser.add_argument("--save-policy-frequency", type=int, default=5,
         help="save policy checkpoint every N updates to policies folder")
-    parser.add_argument("--num-env-divisor", type=int, default=1,
-        help="divide num_envs by this to create env-batches for precomputed gradients")
+    parser.add_argument("--save-gradients", type=lambda x: bool(strtobool(x)), default=False, nargs="?", const=True,
+        help="Save gradients for each update")
+    parser.add_argument("--save-gradients-frequency", type=int, default=1,
+        help="save gradients every N updates when --save-gradients is set")
+    parser.add_argument("--total-num-envs", type=int, default=None,
+        help="total number of parallel environments to step; defaults to num_envs + num_analysis_envs")
     parser.add_argument("--save-dir", type=str, default="ppo_continuous",
         help="root directory to save all experiment data to")
 

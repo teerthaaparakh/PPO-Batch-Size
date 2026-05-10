@@ -1,6 +1,9 @@
-from utils import layer_init
-from torch.nn import nn
 import numpy as np
+import torch
+from torch.distributions.normal import Normal
+from torch.nn import nn
+
+from training.misc import layer_init
 
 
 class Agent(nn.Module):
