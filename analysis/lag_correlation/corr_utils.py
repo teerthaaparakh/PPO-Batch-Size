@@ -1,12 +1,13 @@
 import numpy as np
 import torch
-from typing import Dict, List, Tuple
+from typing import List, Tuple
+
 
 def calc_within_corr(trajectories, g_bar, lag):
     dots = []
     norm_i_sq = []
     norm_j_sq = []
-    
+
     for traj in trajectories:
         if len(traj) <= lag:
             continue
@@ -18,14 +19,13 @@ def calc_within_corr(trajectories, g_bar, lag):
             norm_j_sq.append(torch.dot(gj, gj).item())
 
     if not dots:
-        return float("nan"), 0
+        return float("nan")
 
     denom = np.sqrt(np.mean(norm_i_sq) * np.mean(norm_j_sq))
     return float(np.mean(dots) / denom)
 
 
-
-def calc_across_corr(trajectories: List[List[torch.Tensor]], g_bar: torch.Tensor, lag: int) -> Tuple[float, int]:
+def calc_across_corr(trajectories: List[List[torch.Tensor]], g_bar: torch.Tensor, lag: int) -> float:
     dots = []
     norm_i_sq = []
     norm_j_sq = []
@@ -46,10 +46,9 @@ def calc_across_corr(trajectories: List[List[torch.Tensor]], g_bar: torch.Tensor
                 norm_j_sq.append(torch.dot(gj, gj).item())
 
     if not dots:
-        return float("nan"), 0
+        return float("nan")
     denom = np.sqrt(np.mean(norm_i_sq) * np.mean(norm_j_sq))
     return float(np.mean(dots) / denom)
-
 
 
 def calc_across_corr_sampled(
@@ -58,7 +57,7 @@ def calc_across_corr_sampled(
     lag: int,
     num_samples: int,
     rng: np.random.Generator,
-) -> Tuple[float, int]:
+) -> float:
     num_trajs = len(trajectories)
     weighted_pairs = []
     weights = []
@@ -67,15 +66,14 @@ def calc_across_corr_sampled(
         for j in range(num_trajs):
             if i == j:
                 continue
-            max_t = min(len(trajectories[i]), len(trajectories[j])  - lag )  # symmetric fix
+            max_t = min(len(trajectories[i]), len(trajectories[j]) - lag)
             if max_t > 0:
                 weighted_pairs.append((i, j, max_t))
                 weights.append(max_t)
 
     if not weighted_pairs:
-        return float("nan"), 0
+        return float("nan")
 
-    
     probs = np.array(weights, dtype=np.float64)
     probs /= probs.sum()
 

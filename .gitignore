@@ -209,5 +209,5 @@ runs_out/
 runs/
 wandb/
 frozen_lake/
-pendulum/
+pendulum_local/
 .vscode

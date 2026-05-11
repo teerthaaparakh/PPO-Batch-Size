@@ -9,6 +9,12 @@ def init_wandb(all_args, run_name):
 
     import wandb
 
+    if not all_args.wandb_entity or not all_args.wandb_entity.strip():
+        raise ValueError(
+            "wandb_entity is required when --track is enabled. "
+            "Pass --wandb-entity <your-entity> or set it in the config."
+        )
+
     wandb.init(
         project=all_args.wandb_project_name,
         entity=all_args.wandb_entity,

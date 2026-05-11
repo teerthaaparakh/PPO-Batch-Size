@@ -32,6 +32,10 @@ def parse_args(args, parser):
         raise ValueError("total_num_envs must be greater than or equal to num_envs")
     if all_args.num_analysis_envs < 0:
         raise ValueError("num_analysis_envs must be non-negative")
+    if all_args.total_num_envs % all_args.num_envs != 0:
+        raise ValueError("total_num_envs must be a multiple of num_envs")
+    if all_args.num_analysis_envs % all_args.num_envs != 0:
+        raise ValueError("num_analysis_envs must be a multiple of num_envs")
 
     all_args.batch_size = int(all_args.num_envs * all_args.num_steps)
     all_args.minibatch_size = int(all_args.batch_size // all_args.num_minibatches)
@@ -156,7 +160,7 @@ def train(all_args, buffer, envs, device, batch_data_dir, policies_dir, writer):
 
         next_obs, next_done, reward_list, length_list = collect_rollout(
                     all_args, envs, agent, device, buffer, next_obs, next_done)
-        global_step += all_args.num_envs
+        global_step += all_args.batch_size
         log_rollout_metrics(writer, global_step, reward_list, length_list)
 
         advantages, returns, next_value = compute_advantages_and_returns(
@@ -164,7 +168,7 @@ def train(all_args, buffer, envs, device, batch_data_dir, policies_dir, writer):
         )
 
         ####################### Data Saving ########################
-        if update % all_args.save_policy_frequency == 0:
+        if (update-1) % all_args.save_policy_frequency == 0:
             ckpt_path = os.path.join(policies_dir, f"global_{global_step:06d}.pt")
             torch.save(
                 {
@@ -176,7 +180,7 @@ def train(all_args, buffer, envs, device, batch_data_dir, policies_dir, writer):
                 ckpt_path,
             )
 
-        if all_args.save_gradients and (update % all_args.save_gradients_frequency == 0):
+        if all_args.save_gradients and ((update-1) % all_args.save_gradients_frequency == 0):
             agent.eval()
             per_sample_grads = compute_per_sample_gradients(
                     agent, buffer["obs"], buffer["actions"], advantages,
@@ -282,7 +286,7 @@ def main(args):
     device = torch.device("cuda" if torch.cuda.is_available() and all_args.cuda else "cpu")
 
     run_name = (
-        f"{all_args.num_envs}-{all_args.total_num_envs}-"
+        f"{all_args.num_envs}-"
         f"{all_args.num_steps}-{all_args.minibatch_size}-{all_args.gae_lambda}"
     )
     

@@ -33,7 +33,7 @@ def get_config():
     parser.add_argument("--num-envs", type=int, default=1,
         help="number of environments used for PPO updates")
     parser.add_argument("--num-analysis-envs", type=int, default=0,
-        help="additional environments used only for analysis data collection")
+        help="additional environments used only for analysis data collection, multiple of num-envs")
     parser.add_argument("--num-steps", type=int, default=2048,
         help="the number of steps to run in each environment per policy rollout")
     parser.add_argument("--anneal-lr", type=lambda x: bool(strtobool(x)), default=True, nargs="?", const=True,
@@ -80,7 +80,7 @@ def get_config():
     parser.add_argument("--save-gradients-frequency", type=int, default=1,
         help="save gradients every N updates when --save-gradients is set")
     parser.add_argument("--total-num-envs", type=int, default=None,
-        help="total number of parallel environments to step; defaults to num_envs + num_analysis_envs")
+        help="total number of parallel environments to step; defaults to num_envs + num_analysis_envs, , multiple of num-envs")
     parser.add_argument("--save-dir", type=str, default="ppo_continuous",
         help="root directory to save all experiment data to")
 
