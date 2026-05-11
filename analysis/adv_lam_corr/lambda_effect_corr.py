@@ -2,13 +2,11 @@ import os
 import sys
 
 os.environ["KMP_DUPLICATE_LIB_OK"] = "TRUE"
-PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-if PROJECT_ROOT not in sys.path:
-    sys.path.insert(0, PROJECT_ROOT)
+
 from matplotlib.colors import TwoSlopeNorm
 import torch
 import argparse
-from ppo_continuous import Agent
+from training.agent import Agent
 import gymnasium as gym
 import numpy as np
 import random
@@ -180,8 +178,19 @@ def per_sample_gradients_with_adv(agent, obs, actions, advantages, param_refs):
 
 
 
-def cosine_sim(a, b, eps=1e-8):
+def corr(a, b, eps=1e-8):
     return torch.dot(a, b) / (a.norm() * b.norm() + eps)
+
+
+def pearson_corr_with_batch_mean(a, b, g_bar, eps=1e-8):
+    a_centered = a - g_bar
+    b_centered = b - g_bar
+    return corr(a_centered, b_centered, eps=eps)
+
+
+# Backward-compatible alias used throughout this file.
+def pearson_corr(a, b, g_bar, eps=1e-8):
+    return pearson_corr_with_batch_mean(a, b, g_bar, eps=eps)
 
 
 def separate_trajectories(batch_data, new_grads):
@@ -209,18 +218,18 @@ def separate_trajectories(batch_data, new_grads):
     return trajectories
 
 
-def within_traj_cosines(trajectories, k_steps=1):
+def within_traj_correlations(trajectories, g_bar, k_steps=1):
     print(len(trajectories), "trajectories found.")
     sims = []
     
     for traj in trajectories:
         for t in range(len(traj) - k_steps):
             sims.append(
-                cosine_sim(traj[t], traj[t + k_steps]).item()
+                pearson_corr(traj[t], traj[t + k_steps], g_bar).item()
             )
     return sims
 
-def across_traj_cosines(trajectories, num_samples=1000):
+def across_traj_correlations(trajectories, g_bar, num_samples=1000):
     """
     Randomly sample gradient pairs from different trajectories.
     """
@@ -241,23 +250,41 @@ def across_traj_cosines(trajectories, num_samples=1000):
         g1 = random.choice(traj_grads[i])[1]
         g2 = random.choice(traj_grads[j])[1]
 
-        sims.append(cosine_sim(g1, g2).item())
+        sims.append(pearson_corr(g1, g2, g_bar).item())
 
     return sims
 
 def plot_distributions(within, across, shuffled=None, title=None):
     plt.figure(figsize=(8, 5))
 
-    plt.hist(within, bins=50, alpha=0.9, label="Within trajectory", color='#403369')
-    plt.hist(across, bins=50, alpha=0.6, label="Across trajectories", color=sns.color_palette('tab20')[2])
+    plt.hist(
+        within,
+        bins=50,
+        alpha=0.9,
+        rwidth=1.0,
+        linewidth=0,
+        edgecolor="none",
+        label="Within trajectory",
+        color="#403369",
+    )
+    plt.hist(
+        across,
+        bins=50,
+        alpha=0.6,
+        rwidth=1.0,
+        linewidth=0,
+        edgecolor="none",
+        label="Across trajectories",
+        color=sns.color_palette("tab20")[2],
+    )
 
     if shuffled is not None:
         plt.hist(shuffled, bins=50, alpha=0.6, label="Shuffled within")
     plt.axvline(0, color="black", linestyle="--", linewidth=1)
-    plt.xlabel("Cosine similarity")
-    plt.ylabel("Counts")
+    plt.xlabel("Correlation")
+    plt.ylabel("Density")
     plt.legend()
-    plt.title(title if title is not None else "Gradient cosine similarity distributions")
+    plt.title(title if title is not None else "Gradient auto/cross-correlation distributions")
     plt.tight_layout()
     plt.show()
 
@@ -278,6 +305,10 @@ def plot_distributions_grid(results):
             within,
             bins=50,
             alpha=0.9,
+            density=True,
+            rwidth=1.0,
+            linewidth=0,
+            edgecolor="none",
             label="Within trajectory",
             color=within_color
         )
@@ -285,6 +316,10 @@ def plot_distributions_grid(results):
             across,
             bins=50,
             alpha=0.6,
+            density=True,
+            rwidth=1.0,
+            linewidth=0,
+            edgecolor="none",
             label="Across trajectories",
             color=across_color
         )
@@ -292,10 +327,9 @@ def plot_distributions_grid(results):
         ax.axvline(0, color="black", linestyle="--", linewidth=1)
 
         # Subplot title / caption
-        ax.set_title(f"lambda = {k}", fontsize=14)
-        ax.set_ylim(0, 600)
-        ax.set_xlabel("Cosine similarity", fontsize=14)
-        ax.set_ylabel("Count", fontsize=14)
+        ax.set_title(rf"$\lambda = {k}$", fontsize=14)
+        ax.set_xlabel("Correlation", fontsize=14)
+        ax.set_ylabel("Density", fontsize=14)
         ax.tick_params(axis="both", labelsize=12)
 
     # Shared legend
@@ -310,11 +344,12 @@ def plot_distributions_grid(results):
 
     # Global figure title
     fig.suptitle(
-        f"Gradient cosine similarity distributions for lag k = 40",
+        "Gradient auto/cross-correlation distributions \n for lag k = 40",
         fontsize=16,
-        y=0.98
+        y=0.98,
     )
 
+    fig.subplots_adjust(wspace=0.12)
     plt.tight_layout(rect=[0, 0, 0.95, 0.95])
     plt.show()
 ############################################## GRADIENT VARIANCE ANALYSIS #####################################################
@@ -348,9 +383,15 @@ def split_samples_into_batches(samples, batch_size):
 def batch_mean_gradient(batch):
     return torch.stack(batch, dim=0).mean(dim=0)
 
-def cosine_to_reference(ref_grad, batch):
+def global_mean_from_batches(batches):
+    all_grads = []
+    for batch in batches:
+        all_grads.extend(batch)
+    return torch.stack(all_grads, dim=0).mean(dim=0)
+
+def pearson_to_reference(ref_grad, batch, g_bar):
     return [
-        cosine_sim(ref_grad, g).item()
+        pearson_corr(ref_grad, g, g_bar).item()
         for g in batch
     ]
 
@@ -524,7 +565,7 @@ def plot_mean_grad(results):
         ax.axvline(0, color="black", linestyle="--", linewidth=1)
 
         ax.set_title(rf"$\lambda = {lam}$", fontsize=14)
-        ax.set_xlabel("Cosine similarity", fontsize=12)
+        ax.set_xlabel("Pearson correlation", fontsize=12)
         ax.tick_params(axis="both", labelsize=11)
 
         # # Show variance explicitly (very helpful)
@@ -542,7 +583,7 @@ def plot_mean_grad(results):
     axes[0].set_ylabel("Count", fontsize=12)
 
     fig.suptitle(
-        "Cosine similarity of per-sample gradients to the batch mean gradient",
+        "Pearson correlation of per-sample gradients to the batch mean gradient",
         fontsize=16,
         y=0.98,
     )
@@ -598,14 +639,14 @@ def plot_batch_cosine_heatmaps_lambda(results):
 
     # Shared title
     fig.suptitle(
-        "Cosine similarity matrix between batch mean gradients",
+        "Pearson correlation matrix between batch mean gradients",
         fontsize=18,
         y=0.98,
     )
 
     # Colorbar
     cbar = fig.colorbar(im, cax=cax)
-    cbar.set_label("Cosine similarity", fontsize=14)
+    cbar.set_label("Pearson correlation", fontsize=14)
     cbar.ax.tick_params(labelsize=12)
 
     fig.subplots_adjust(
@@ -629,7 +670,7 @@ if __name__ == "__main__":
     dir_path = os.path.dirname(os.path.abspath(__file__))
     #399360, 737280
     global_step = "450560" #450560 440320
-    folder_path_batch_data = os.path.join(dir_path, "..", f"{args.folder_name}", f"{args.num_envs}-{args.num_steps}-{args.minibatch_size}-{args.gae_lambda}", "batch_data")
+    folder_path_batch_data = os.path.join(dir_path, "..", "..", f"{args.folder_name}", f"{args.num_envs}-{args.num_steps}-{args.minibatch_size}-{args.gae_lambda}", "batch_data")
     data = read_batch_data(folder_path_batch_data, global_step)
     # import pdb ; pdb.set_trace()
     
@@ -654,7 +695,7 @@ if __name__ == "__main__":
         [make_env(args.gym_id, args.seed + i) for i in range(args.num_envs)]
     )
 
-    folder_path_policy = os.path.join(dir_path, "..", f"{args.folder_name}", f"{args.num_envs}-{args.num_steps}-{args.minibatch_size}-{args.gae_lambda}", "policies")
+    folder_path_policy = os.path.join(dir_path, "..", "..", f"{args.folder_name}", f"{args.num_envs}-{args.num_steps}-{args.minibatch_size}-{args.gae_lambda}", "policies")
     actor_policy = load_policy(folder_path_policy, global_step, envs, device=device)
 
 
@@ -672,56 +713,57 @@ if __name__ == "__main__":
     
     samples = per_sample_gradients(new_grads)
     batches = split_samples_into_batches(samples, batch_size=args.num_envs)
-    
+    g_bar = global_mean_from_batches(batches)
+
     ref_mean = batch_mean_gradient(batches[0])
-    sims_lam0 = cosine_to_reference(ref_mean, batches[0])
+    sims_lam0 = pearson_to_reference(ref_mean, batches[0], g_bar)
 
     cosine_similarity_matrix_lam0 = np.zeros((len(batches), len(batches)))
     for i in range(len(batches)):
         mean_i = batch_mean_gradient(batches[i])
         for j in range(len(batches)):
             mean_j = batch_mean_gradient(batches[j])
-            sim_ij = cosine_sim(mean_i, mean_j).item()
+            sim_ij = pearson_corr(mean_i, mean_j, g_bar).item()
             cosine_similarity_matrix_lam0[i, j] = sim_ij
 
-    plt.figure(figsize=(8, 5))
+    # plt.figure(figsize=(8, 5))
 
-    for i, batch in enumerate(batches[0:1]):
-        sims = cosine_to_reference(ref_mean, batch)
-        plt.hist(sims, bins=40, alpha=0.5, label=f"Batch {i}", density=True)
+    # for i, batch in enumerate(batches[0:1]):
+    #     sims = cosine_to_reference(ref_mean, batch)
+    #     plt.hist(sims, bins=40, alpha=0.5, label=f"Batch {i}", density=True)
 
-        plt.axvline(0, color="black", linestyle="--")
-        plt.xlabel("Cosine similarity to reference mean")
-        plt.ylabel("Density")
-        plt.xlim(-1, 1)
+    #     plt.axvline(0, color="black", linestyle="--")
+    #     plt.xlabel("Cosine similarity to reference mean")
+    #     plt.ylabel("Density")
+    #     plt.xlim(-1, 1)
 
-        plt.legend()
-        plt.title(f"Per-sample gradient for num_envs {args.num_envs}, num_steps {args.num_steps}, lambda {lam}")
-        plt.tight_layout()
-        plt.show()
+    #     plt.legend()
+    #     plt.title(f"Per-sample gradient for num_envs {args.num_envs}, num_steps {args.num_steps}, lambda {lam}")
+    #     plt.tight_layout()
+    #     plt.show()
 
-    adv_by_dist = collect_adv_by_distance(new_advantages.cpu().numpy(), data[global_step]["dones"].numpy())
-    plot_advantage_vs_distance(
-        adv_by_dist,
-        title=f"Advantage vs distance to termination (λ={lam})"
-    )
+    # adv_by_dist = collect_adv_by_distance(new_advantages.cpu().numpy(), data[global_step]["dones"].numpy())
+    # plot_advantage_vs_distance(
+    #     adv_by_dist,
+    #     title=f"Advantage vs distance to termination (λ={lam})"
+    # )
     
 
-    grad_by_dist = collect_gradnorm_by_distance(new_grads, data[global_step]["dones"])
-    plot_advantage_vs_distance(
-        grad_by_dist,
-        title=f"Gradient norm vs distance to termination (λ={lam})"
-    )
+    # grad_by_dist = collect_gradnorm_by_distance(new_grads, data[global_step]["dones"])
+    # plot_advantage_vs_distance(
+    #     grad_by_dist,
+    #     title=f"Gradient norm vs distance to termination (λ={lam})"
+    # )
 
 
-    # plotting gradient variance comparison
-    # trajectories = separate_trajectories(data[global_step], new_grads)
-    # within_0 = within_traj_cosines(trajectories, k_steps=40)
-    # across_0 = across_traj_cosines(trajectories, num_samples=4000)
-    # plot_distributions(within_0, across_0, title=f"num envs {args.num_envs}, num_steps {args.num_steps}, lambda {lam}")
+    #plotting gradient variance comparison
+    trajectories = separate_trajectories(data[global_step], new_grads)
+    within_0 = within_traj_correlations(trajectories, g_bar=g_bar, k_steps=40)
+    across_0 = across_traj_correlations(trajectories, g_bar=g_bar, num_samples=4000)
+    # plot_distributions(within, across, title=f"num envs {args.num_envs}, num_steps {args.num_steps}, lambda {lam}")
 
-    # results = {}
-    # results[0] = (within_0, across_0)
+    results = {}
+    results[0] = (within_0, across_0)
 
 
 
@@ -745,7 +787,7 @@ if __name__ == "__main__":
         [make_env(args.gym_id, args.seed + i) for i in range(args.num_envs)]
     )
 
-    folder_path_policy = os.path.join(dir_path, "..", f"{args.folder_name}", f"{args.num_envs}-{args.num_steps}-{args.minibatch_size}-{args.gae_lambda}", "policies")
+    folder_path_policy = os.path.join(dir_path, "..", "..", f"{args.folder_name}", f"{args.num_envs}-{args.num_steps}-{args.minibatch_size}-{args.gae_lambda}", "policies")
     actor_policy = load_policy(folder_path_policy, global_step, envs, device=device)
 
 
@@ -762,14 +804,15 @@ if __name__ == "__main__":
     )
     samples = per_sample_gradients(new_grads)
     batches = split_samples_into_batches(samples, batch_size=args.num_envs)
+    g_bar = global_mean_from_batches(batches)
     ref_mean = batch_mean_gradient(batches[0])
-    sims_lam95 = cosine_to_reference(ref_mean, batches[0])
+    sims_lam95 = pearson_to_reference(ref_mean, batches[0], g_bar)
     cosine_similarity_matrix_lam95 = np.zeros((len(batches), len(batches)))
     for i in range(len(batches)):
         mean_i = batch_mean_gradient(batches[i])
         for j in range(len(batches)):
             mean_j = batch_mean_gradient(batches[j])
-            sim_ij = cosine_sim(mean_i, mean_j).item()
+            sim_ij = pearson_corr(mean_i, mean_j, g_bar).item()
             cosine_similarity_matrix_lam95[i, j] = sim_ij
 
 
@@ -797,7 +840,7 @@ if __name__ == "__main__":
         [make_env(args.gym_id, args.seed + i) for i in range(args.num_envs)]
     )
 
-    folder_path_policy = os.path.join(dir_path, "..", f"{args.folder_name}", f"{args.num_envs}-{args.num_steps}-{args.minibatch_size}-{args.gae_lambda}", "policies")
+    folder_path_policy = os.path.join(dir_path, "..", "..", f"{args.folder_name}", f"{args.num_envs}-{args.num_steps}-{args.minibatch_size}-{args.gae_lambda}", "policies")
     actor_policy = load_policy(folder_path_policy, global_step, envs, device=device)
 
 
@@ -814,36 +857,40 @@ if __name__ == "__main__":
     )
     samples = per_sample_gradients(new_grads)
     batches = split_samples_into_batches(samples, batch_size=args.num_envs)
+    g_bar = global_mean_from_batches(batches)
     ref_mean = batch_mean_gradient(batches[0])
-    sims_lam1 = cosine_to_reference(ref_mean, batches[0])
+    sims_lam1 = pearson_to_reference(ref_mean, batches[0], g_bar)
     cosine_similarity_matrix_lam1 = np.zeros((len(batches), len(batches)))
     for i in range(len(batches)):
         mean_i = batch_mean_gradient(batches[i])
         for j in range(len(batches)):
             mean_j = batch_mean_gradient(batches[j])
-            sim_ij = cosine_sim(mean_i, mean_j).item()
+            sim_ij = pearson_corr(mean_i, mean_j, g_bar).item()
             cosine_similarity_matrix_lam1[i, j] = sim_ij
 
     k = [0,0.95,1.0]
-    results = {
+    heatmap_results = {
         0.0: cosine_similarity_matrix_lam0,
         0.95: cosine_similarity_matrix_lam95,
         1.0: cosine_similarity_matrix_lam1,
     }
 
-    plot_batch_cosine_heatmaps_lambda(results)
+    plot_batch_cosine_heatmaps_lambda(heatmap_results)
 
     # plot_mean_grad(results)
 
 
 
-    # trajectories = separate_trajectories(data[global_step], new_grads)
-    # within_1 = within_traj_cosines(trajectories, k_steps=40)
-    # across_1 = across_traj_cosines(trajectories, num_samples=4000)
-    # results[lam] = (within_1, across_1)
+    trajectories = separate_trajectories(data[global_step], new_grads)
+    within_1 = within_traj_correlations(trajectories, g_bar=g_bar, k_steps=40)
+    across_1 = across_traj_correlations(trajectories, g_bar=g_bar, num_samples=4000)
+    corr_results = {
+        0.0: (within_0, across_0),
+        1.0: (within_1, across_1),
+    }
 
 
-    # plot_distributions_grid(results)
+    plot_distributions_grid(corr_results)
 
     # gradient variance analysis
 

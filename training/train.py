@@ -299,3 +299,8 @@ def main(args):
     buffer = init_rollout_buffers(all_args, envs, device)
 
     train(all_args, buffer, envs, device, batch_data_dir, policies_dir, writer)
+
+
+if __name__ == "__main__":
+    import sys
+    main(sys.argv[1:])

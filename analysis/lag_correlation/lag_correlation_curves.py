@@ -1,39 +1,13 @@
-import argparse
 import os
-from typing import Dict, List, Tuple
-
-import matplotlib.pyplot as plt
 import numpy as np
-import seaborn as sns
-
 os.environ["KMP_DUPLICATE_LIB_OK"] = "TRUE"
 import torch
+from analysis.lag_correlation.config import get_config
 
 
-def parse_args():
-    parser = argparse.ArgumentParser()
-    parser.add_argument("--folder_name", type=str, default="pendulum")
-    parser.add_argument("--num_envs", type=int, default=4)
-    parser.add_argument("--num_steps", type=int, default=256)
-    parser.add_argument("--minibatch_size", type=int, default=256)
-    parser.add_argument("--gae_lambda", type=float, default=0.95)
-    parser.add_argument(
-        "--lags",
-        type=str,
-        default="1,5,10,20",
-        help="Comma-separated lag values, e.g. 1,5,10,20",
-    )
-    parser.add_argument("--step_stride", type=int, default=1, help="Use every n-th policy checkpoint")
-    parser.add_argument("--max_policies", type=int, default=20, help="0 means use all available")
-    parser.add_argument("--save_path", type=str, default="")
-    parser.add_argument("--seed", type=int, default=42)
-    parser.add_argument(
-        "--across_samples_per_k",
-        type=int,
-        default=20000,
-        help="Number of sampled across pairs per lag. Set 0 for exhaustive (slow).",
-    )
-    return parser.parse_args()
+def parse_args(args, parser):
+    all_args = parser.parse_known_args(args)[0]
+    return all_args
 
 
 def list_batch_files(batch_dir: str) -> List[str]:
@@ -66,19 +40,18 @@ def separate_trajectories(batch_data: Dict) -> List[List[torch.Tensor]]:
     return trajectories
 
 
-def global_mean_and_scale(trajectories: List[List[torch.Tensor]], eps: float = 1e-8) -> Tuple[torch.Tensor, float]:
+def global_mean(trajectories: List[List[torch.Tensor]]) -> torch.Tensor:
     grads = []
     for traj in trajectories:
         grads.extend(traj)
     all_grads = torch.stack(grads, dim=0)  # [N, D]
-    g_bar = all_grads.mean(dim=0)
-    centered = all_grads - g_bar
-    denom = centered.pow(2).sum(dim=1).mean().item() + eps
-    return g_bar, denom
+    return all_grads.mean(dim=0)
 
 
-def rho_hat_within(trajectories: List[List[torch.Tensor]], g_bar: torch.Tensor, denom: float, k: int) -> Tuple[float, int]:
+def rho_hat_within(trajectories: List[List[torch.Tensor]], g_bar: torch.Tensor, k: int) -> Tuple[float, int]:
     dots = []
+    norm_i_sq = []
+    norm_j_sq = []
     for traj in trajectories:
         if len(traj) <= k:
             continue
@@ -86,14 +59,19 @@ def rho_hat_within(trajectories: List[List[torch.Tensor]], g_bar: torch.Tensor, 
             gi = traj[t] - g_bar
             gj = traj[t + k] - g_bar
             dots.append(torch.dot(gi, gj).item())
+            norm_i_sq.append(torch.dot(gi, gi).item())
+            norm_j_sq.append(torch.dot(gj, gj).item())
 
     if not dots:
         return float("nan"), 0
+    denom = np.sqrt(np.mean(norm_i_sq) * np.mean(norm_j_sq))
     return float(np.mean(dots) / denom), len(dots)
 
 
-def rho_hat_across(trajectories: List[List[torch.Tensor]], g_bar: torch.Tensor, denom: float, k: int) -> Tuple[float, int]:
+def rho_hat_across(trajectories: List[List[torch.Tensor]], g_bar: torch.Tensor, k: int) -> Tuple[float, int]:
     dots = []
+    norm_i_sq = []
+    norm_j_sq = []
     num_trajs = len(trajectories)
 
     for i in range(num_trajs):
@@ -107,9 +85,12 @@ def rho_hat_across(trajectories: List[List[torch.Tensor]], g_bar: torch.Tensor, 
                 gi = trajectories[i][t] - g_bar
                 gj = trajectories[j][t + k] - g_bar
                 dots.append(torch.dot(gi, gj).item())
+                norm_i_sq.append(torch.dot(gi, gi).item())
+                norm_j_sq.append(torch.dot(gj, gj).item())
 
     if not dots:
         return float("nan"), 0
+    denom = np.sqrt(np.mean(norm_i_sq) * np.mean(norm_j_sq))
     return float(np.mean(dots) / denom), len(dots)
 
 
@@ -203,26 +184,25 @@ def main():
         step = os.path.basename(file_path).replace("fb_global_", "").replace(".pt", "")
         batch_data = torch.load(file_path)
         trajectories = separate_trajectories(batch_data)
-        g_bar, denom = global_mean_and_scale(trajectories)
+        g_bar = global_mean(trajectories)
 
-        print(f"\nstep={step} | trajectories={len(trajectories)} | denom={denom:.6f}")
+        print(f"\nstep={step} | trajectories={len(trajectories)}")
 
         within_vals = []
         across_vals = []
 
         for k in lags:
-            rho_w, n_w = rho_hat_within(trajectories, g_bar, denom, k)
+            rho_w, n_w = rho_hat_within(trajectories, g_bar, k)
             if args.across_samples_per_k > 0:
                 rho_a, n_a = rho_hat_across_sampled(
                     trajectories,
                     g_bar,
-                    denom,
                     k,
                     num_samples=args.across_samples_per_k,
                     rng=rng,
                 )
             else:
-                rho_a, n_a = rho_hat_across(trajectories, g_bar, denom, k)
+                rho_a, n_a = rho_hat_across(trajectories, g_bar, k)
             within_vals.append(rho_w)
             across_vals.append(rho_a)
             print(f"  k={k:>2} | N_within={n_w} | N_across={n_a}")

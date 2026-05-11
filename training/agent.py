@@ -1,7 +1,7 @@
 import numpy as np
 import torch
 from torch.distributions.normal import Normal
-from torch.nn import nn
+import torch.nn as nn
 
 from training.misc import layer_init
 

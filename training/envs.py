@@ -2,7 +2,7 @@ import gymnasium as gym
 import numpy as np
 
 
-def make_env(gym_id, seed, run_name):
+def make_env(gym_id, seed, run_name=None):
     def thunk():
         env = gym.make(gym_id)
         env = gym.wrappers.RecordEpisodeStatistics(env)
